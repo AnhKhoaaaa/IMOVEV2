@@ -1,150 +1,145 @@
-# IMOVE
+# IMOVE — Multi-Agent Public Transit Trip Planner (Singapore)
 
-Web app lập kế hoạch di chuyển bằng phương tiện công cộng cho khách du lịch tại Singapore, vận hành theo kiến trúc multi-agent.
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://imove-beta.vercel.app)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?style=for-the-badge&logo=fastapi&logoColor=white)](backend/)
+[![React + Leaflet](https://img.shields.io/badge/React%20%2B%20Leaflet-Frontend-61DAFB?style=for-the-badge&logo=react&logoColor=black)](frontend/)
+[![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%2B%20PostGIS-3ECF8E?style=for-the-badge&logo=supabase&logoColor=black)](supabase/migrations/)
+[![Gemini AI](https://img.shields.io/badge/Google-Gemini%202.5%20Flash-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
-## Mô tả
+> **Live Web Application (Vercel):** [https://imove-beta.vercel.app](https://imove-beta.vercel.app)
 
-IMOVE cho phép user nhập danh sách địa điểm du lịch và nhận về kế hoạch di chuyển theo ngày — bao gồm phương tiện, thời gian, chi phí — có khả năng thích nghi khi kế hoạch thay đổi và học từ phản hồi qua nhiều chuyến đi.
-
-**Đối tượng:** Solo traveler hoặc nhóm nhỏ (2–4 người) ít kinh nghiệm với Singapore, đã có danh sách địa điểm muốn đến và số ngày cụ thể.
-
----
-
-## Tính năng cốt lõi
-
-### Agent 1 — Planning Agent *(trước chuyến đi)*
-- Nhận danh sách địa điểm → geocode qua OneMap API
-- User chọn: tối ưu thứ tự hoặc giữ thứ tự tự nhập
-- Output: kế hoạch theo ngày với phương tiện, thời gian, chi phí mỗi chặng
-- Hiển thị trên bản đồ tích hợp + tab danh sách có thể chỉnh sửa từng chặng
-- Cảnh báo mềm khi conflict lịch (sai thời điểm lý tưởng)
-
-### Agent 2 — Adaptation Agent *(trong chuyến đi)*
-- **Trigger tự động:** LTA DataMall phát hiện delay/hủy tuyến → cảnh báo chủ động
-- **Trigger thủ công:** User bấm "Thay đổi kế hoạch" → agent tính lại lộ trình
-- **Trigger thời tiết:** Mưa > 70% → gợi ý thay địa điểm ngoài trời bằng địa điểm trong nhà
-
-### Agent 3 — Memory Agent *(persistent)*
-- Học từ rating từng chặng và hành động chỉnh sửa của user
-- Lưu preference vào user profile (yêu cầu đăng ký), áp dụng cho các chuyến sau
-- Guest mode hoạt động không cần tài khoản
+**IMOVE** is a multi-agent public transit trip planner built for travelers in Singapore. Users enter a list of attractions and trip duration, and receive a day-by-day transit itinerary—complete with transport modes, travel durations, fare estimates, interactive map routes, real-time disruption adaptation, and preference memory across trips.
 
 ---
 
-## Tech Stack
+## Multi-Agent Architecture
 
-| Layer | Công nghệ |
-|---|---|
-| Backend + Agent Orchestration | FastAPI |
-| Frontend | React + Leaflet.js |
-| Database + Auth | Supabase (free tier) |
-| LLM | Gemini 2.5 Flash |
-| Backend Hosting | Render (free tier) |
-| Frontend Hosting | Vercel |
+IMOVE separates deterministic geospatial routing from language-model reasoning with an explicit rule-based vs. LLM split across four agents (`backend/app/agents/`):
 
-### External APIs
-
-| API | Dùng cho | Chi phí |
-|---|---|---|
-| OneMap API (SLA) | Geocoding, routing đa phương tiện | Miễn phí |
-| LTA DataMall | Real-time bus/MRT, cảnh báo sự cố | Miễn phí |
-| OpenWeather API | Dự báo thời tiết | Miễn phí (1000 calls/day) |
-| data.gov.sg | Tọa độ, giờ mở cửa địa điểm | Miễn phí, static |
+| Agent | File | Role & Core Capabilities |
+| :--- | :--- | :--- |
+| **Planning Agent** | `planning_agent.py` | Geocodes POIs via OneMap SLA, supports user-fixed or optimized stop ordering, generates day-by-day multi-modal MRT/bus itineraries with fare and time breakdowns, and flags soft scheduling conflicts. |
+| **Adaptation Agent** | `adaptation_agent.py` | Runs background polling (`APScheduler`) and on-demand replanning: detects LTA DataMall service delays/disruptions, triggers weather-aware swaps (rain probability > 70% suggests indoor alternatives via PostGIS nearest-indoor lookup), and recalculates affected legs. |
+| **Memory Agent** | `memory_agent.py` | Learns weighted user preferences from per-leg ratings and itinerary edits, persists preferences in Supabase for signed-in users, and supports guest mode without an account. |
+| **Chat Agent** | `chat_agent.py` | Conversational trip assistant powered by Gemini 2.5 Flash grounded in the user's active itinerary and curated POI context. |
 
 ---
 
-## Cấu trúc dự án
+## Anti-Hallucination & Reliability Guardrails
 
-```
+| Condition | Enforced System Behavior |
+| :--- | :--- |
+| Attraction missing from curated dataset | Reports missing dwell-time metadata instead of fabricating visit durations. |
+| OneMap returns no valid transit route | Reports unavailable public transit connection explicitly. |
+| Estimated transit fare exceeds budget | Flags budget overrun and suggests itinerary adjustments. |
+| LTA DataMall API unavailable | Surfaces graceful degradation warning while keeping core planning active. |
+| Uncertain duration / fare estimate | Marks estimates explicitly (`~` / estimated indicator) in the UI. |
+
+---
+
+## Tech Stack & External APIs
+
+| Layer | Technology |
+| :--- | :--- |
+| **Backend & Agent Orchestration** | Python, FastAPI, APScheduler (`backend/`) |
+| **Frontend & Map Visualization** | React 18, Vite, TailwindCSS, Leaflet.js, Framer Motion (`frontend/`) |
+| **Database, Auth & Spatial Queries** | Supabase (PostgreSQL + PostGIS + Row-Level Security + Realtime) |
+| **LLM** | Google Gemini 2.5 Flash |
+| **Deployment** | Vercel (Frontend via `frontend/vercel.json`), Render-ready FastAPI Backend |
+
+### External Data & Transit APIs
+
+| API | Purpose |
+| :--- | :--- |
+| **OneMap API (SLA)** | Singapore geocoding & multi-modal public transit routing |
+| **LTA DataMall** | Real-time bus/MRT service status & disruption alerts |
+| **OpenWeather API** | Forecast polling for weather-triggered indoor/outdoor adaptation |
+| **data.gov.sg** | Curated Singapore POI coordinates & metadata |
+
+---
+
+## Repository Structure
+
+```text
 IMOVEV2/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py
-│   │   ├── config.py
-│   │   ├── database.py
-│   │   ├── models/          # Pydantic models (shared contract)
-│   │   ├── routers/         # FastAPI routers
-│   │   ├── agents/          # Planning / Adaptation / Memory agents
-│   │   ├── services/        # OneMap, LTA, Gemini, OpenWeather clients
-│   │   └── data/
-│   │       └── places.json  # Curated dataset ~50 POIs Singapore
-│   ├── requirements.txt
-│   └── .env.example
-│
+│   │   ├── main.py              # FastAPI app + APScheduler polling lifecycle
+│   │   ├── config.py            # Environment & API configuration
+│   │   ├── database.py          # Supabase / database client setup
+│   │   ├── agents/              # planning_agent, adaptation_agent, memory_agent, chat_agent
+│   │   ├── routers/             # health, places, trips, alerts, transit, preferences, chat
+│   │   ├── services/            # OneMap, LTA, OpenWeather, Gemini & fare calculation
+│   │   ├── models/              # Pydantic contracts (trip, route, place, chat, preferences)
+│   │   └── data/                # Curated Singapore POI datasets (places.json)
+│   ├── tests/                   # 26 backend unit & integration test files (pytest)
+│   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── main.jsx
-│   │   ├── App.jsx
-│   │   ├── lib/             # Supabase client
-│   │   ├── services/        # Centralized API calls
-│   │   ├── hooks/           # useAlerts (Realtime), useTrip
-│   │   ├── components/      # layout / map / planner / adaptation / auth
-│   │   └── pages/           # Home / Planner / Trip
-│   ├── package.json
-│   ├── vite.config.js
-│   └── .env.example
-│
+│   │   ├── components/          # Layout, map, planner, adaptation & auth components
+│   │   ├── pages/               # Home, Planner & Trip pages
+│   │   ├── hooks/               # Realtime alert & trip hooks
+│   │   └── services/            # Centralized backend API clients
+│   ├── package.json             # Vite + React + Vitest test suite (22 test files)
+│   └── vercel.json              # Vercel SPA routing config
 ├── supabase/
-│   └── migrations/
-│       └── 001_initial_schema.sql
-│
-├── PRD.md
-└── IMOVE_TechStack.md
+│   └── migrations/              # 21 SQL migrations (schema, RLS, PostGIS, alerts, routes)
+└── docs/                        # Design specs, plans & technical reports
 ```
 
 ---
 
-## Nguyên tắc Anti-Hallucination (bắt buộc)
+## Local Setup & Testing
 
-| Tình huống | Hành vi |
-|---|---|
-| Địa điểm không trong curated dataset | Báo lỗi: thiếu dữ liệu dwell time |
-| OneMap không tìm được route | Báo lỗi: không có public transport khả dụng |
-| Budget không đủ | Báo lỗi: vượt ngân sách, gợi ý điều chỉnh |
-| LTA DataMall API down | Báo: Adaptation Agent tạm vô hiệu |
-| Estimate không chắc chắn | Hiển thị badge "~" / "Ước tính" trong UI |
-
----
-
-## Cài đặt
-
-### Backend
+### 1. Backend (FastAPI + Pytest)
 
 ```bash
 cd backend
-python -m venv venv
+python -m venv .venv
 # Windows:
-venv\Scripts\activate
-# macOS/Linux:
-source venv/bin/activate
+.\.venv\Scripts\activate
+# macOS / Linux:
+# source .venv/bin/activate
 
 pip install -r requirements.txt
 cp .env.example .env
-# Điền API keys vào .env
+# Add your OneMap, LTA DataMall, OpenWeather, Gemini, and Supabase keys in .env
 
+# Run tests
+pytest -v
+
+# Start API server -> http://localhost:8000/health
 uvicorn app.main:app --reload
-# → http://localhost:8000/health
 ```
 
-### Frontend
+### 2. Frontend (React + Vite + Vitest)
+
+> Live preview is deployed at [https://imove-beta.vercel.app](https://imove-beta.vercel.app).
 
 ```bash
 cd frontend
 npm install
 cp .env.example .env
-# Điền VITE_API_BASE_URL và VITE_SUPABASE_URL vào .env
+# Set VITE_API_BASE_URL and VITE_SUPABASE_URL in .env
 
+# Run frontend test suite
+npm test
+
+# Start dev server -> http://localhost:5173
 npm run dev
-# → http://localhost:5173
 ```
 
 ---
 
-## Phân công nhóm
+## Team Contributions
 
-| Dev | Branch | Phụ trách |
-|-----|--------|-----------|
-| Dev 1 | `dev/backend-infra` | Infrastructure + External APIs (OneMap, LTA, Gemini, OpenWeather) |
-| Dev 2 | `dev/agent-logic` | Agent Logic (Planning / Adaptation / Memory) |
-| Dev 3 | `dev/frontend-core` | Core UI Flow (Input form, list view, auth) |
-| Dev 4 | `dev/frontend-map` | Map + Realtime (Leaflet, Supabase Realtime) |
+- **Backend Infrastructure & External APIs:** FastAPI service architecture, OneMap/LTA/OpenWeather/Gemini integrations, fare engine, and Supabase migrations.
+- **Multi-Agent Logic:** Planning, Adaptation, Memory, and Chat agents with deterministic routing and fallback handling.
+- **Frontend Core & Map UI:** Interactive trip builder, Leaflet transit map visualization, and Supabase Realtime disruption alerts.
+
+---
+
+## License
+
+Distributed under the [MIT License](LICENSE).
